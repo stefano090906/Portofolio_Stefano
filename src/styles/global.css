@@ -641,13 +641,14 @@ a {
 .spider-portrait-stage {
   position: relative;
   width: 340px;
+  max-width: 100%;
   min-height: 390px;
   display: flex;
   align-items: flex-end;
   justify-content: center;
   cursor: pointer;
   user-select: none;
-  touch-action: none;
+  touch-action: pan-y;
 }
 
 .spider-portrait-stage.is-compact {
@@ -2926,8 +2927,33 @@ a {
   width: 100%;
 }
 
+.about-intro-left,
+.about-intro-right {
+  position: relative;
+  z-index: 10;
+}
+
 .about-portrait-col {
+  position: relative;
+  z-index: 1;
+  width: 100%;
   overflow: visible;
+}
+
+@media (max-width: 1024px) {
+  .lanyard-canvas-wrap,
+  .lanyard-canvas-wrap canvas {
+    touch-action: pan-y !important;
+  }
+
+  .about-intro-grid {
+    gap: 44px;
+  }
+
+  .about-portrait-col {
+    overflow: hidden;
+    padding-top: calc(135px * max(0, var(--ps, 1) - 1));
+  }
 }
 
 /* About intro: foto di tengah, teks kiri & kanan berjarak sama dari foto,

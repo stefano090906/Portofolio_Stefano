@@ -54,7 +54,9 @@ export const SpiderPortraitStage: React.FC<SpiderPortraitStageProps> = ({
     currY: 0,
     hoverAlpha: 0,
     initialized: false,
+    touchToggled: false,
   });
+  const lastPointerTypeRef = useRef<string>('mouse');
   const blobsRef = useRef<TrailBlob[]>([]);
 
   // Run AI background removal + Spider-Man face/body composite whenever imageUrl changes
@@ -169,7 +171,7 @@ export const SpiderPortraitStage: React.FC<SpiderPortraitStageProps> = ({
         const bCtx = brush.getContext('2d')!;
         bCtx.clearRect(0, 0, w, h);
 
-        const mainRadius = w * 0.31;
+        const mainRadius = ptr.touchToggled ? w * 0.85 : w * 0.31;
 
         const drawSoftSpot = (x: number, y: number, r: number, alpha: number) => {
           if (alpha <= 0.005 || r <= 1) return;
@@ -229,6 +231,10 @@ export const SpiderPortraitStage: React.FC<SpiderPortraitStageProps> = ({
   }, [ready]);
 
   const updatePointerCoords = (e: React.PointerEvent<HTMLDivElement>) => {
+    lastPointerTypeRef.current = e.pointerType;
+    // Pada layar sentuh (HP), jangan bajak gerakan swipe agar scroll tetap mulus
+    if (e.pointerType === 'touch') return;
+
     const disp = displayCanvasRef.current;
     if (!disp) return;
     const rect = disp.getBoundingClientRect();
@@ -240,6 +246,7 @@ export const SpiderPortraitStage: React.FC<SpiderPortraitStageProps> = ({
     const y = (e.clientY - rect.top) * scaleY;
 
     const ptr = pointerRef.current;
+    ptr.touchToggled = false;
     if (!ptr.initialized) {
       ptr.currX = x;
       ptr.currY = y;
@@ -264,14 +271,40 @@ export const SpiderPortraitStage: React.FC<SpiderPortraitStageProps> = ({
     }
   };
 
+  const handleTouchTap = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (lastPointerTypeRef.current !== 'touch') return;
+    const disp = displayCanvasRef.current;
+    if (!disp) return;
+    const ptr = pointerRef.current;
+    ptr.touchToggled = !ptr.touchToggled;
+    ptr.hovering = ptr.touchToggled;
+
+    if (ptr.touchToggled) {
+      const rect = disp.getBoundingClientRect();
+      const x = rect.width ? ((e.clientX - rect.left) / rect.width) * disp.width : disp.width * 0.5;
+      const y = rect.height ? ((e.clientY - rect.top) / rect.height) * disp.height : disp.height * 0.4;
+      ptr.targetX = x;
+      ptr.targetY = y;
+      ptr.currX = x;
+      ptr.currY = y;
+      ptr.initialized = true;
+    }
+  };
+
   return (
     <div
       className={`spider-portrait-stage ${compact ? 'is-compact' : ''}`}
+      onPointerDown={(e) => {
+        lastPointerTypeRef.current = e.pointerType;
+      }}
       onPointerEnter={updatePointerCoords}
       onPointerMove={updatePointerCoords}
-      onPointerLeave={() => {
-        pointerRef.current.hovering = false;
+      onPointerLeave={(e) => {
+        if (e.pointerType !== 'touch') {
+          pointerRef.current.hovering = false;
+        }
       }}
+      onClick={handleTouchTap}
     >
       <div className="portrait-back-glow" aria-hidden="true" />
 
