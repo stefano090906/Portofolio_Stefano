@@ -26,7 +26,13 @@ export const SpotlightCard: React.FC<SpotlightCardProps> = ({
     const el = cardRef.current;
     if (!el) return;
 
+    // Skip global pointermove tracking on touch-only screens to keep mobile scroll at 60fps
+    if (window.matchMedia && window.matchMedia('(hover: none)').matches) {
+      return;
+    }
+
     const handlePointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
       const rect = el.getBoundingClientRect();
       // Only update CSS vars if cursor is reasonably close to avoid offscreen work
       const pad = 260;

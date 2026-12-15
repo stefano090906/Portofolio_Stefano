@@ -131,12 +131,25 @@ export function hasExistingTransparency(canvas: HTMLCanvasElement): boolean {
   const ctx = canvas.getContext('2d');
   if (!ctx) return false;
   const w = canvas.width;
-  const corners = [
-    ctx.getImageData(2, 2, 1, 1).data[3],
-    ctx.getImageData(Math.max(0, w - 3), 2, 1, 1).data[3],
-    ctx.getImageData(Math.floor(w / 2), 2, 1, 1).data[3],
+  const h = canvas.height;
+  if (w < 8 || h < 8) return false;
+  const samplePoints = [
+    [2, 2],
+    [w - 3, 2],
+    [Math.floor(w * 0.25), 2],
+    [Math.floor(w * 0.75), 2],
+    [2, Math.floor(h * 0.25)],
+    [w - 3, Math.floor(h * 0.25)],
+    [2, Math.floor(h * 0.55)],
+    [w - 3, Math.floor(h * 0.55)],
   ];
-  return corners.filter((a) => a < 25).length >= 2;
+  let transparentCount = 0;
+  for (const [sx, sy] of samplePoints) {
+    if (ctx.getImageData(sx, sy, 1, 1).data[3] < 30) {
+      transparentCount++;
+    }
+  }
+  return transparentCount >= 3;
 }
 
 /**
@@ -189,7 +202,8 @@ async function removeBackgroundPrecise(
  */
 export async function removeBackgroundToCanvas(
   sourceImg: HTMLImageElement,
-  maxWidth = 820
+  maxWidth = 820,
+  usePreciseModel = true
 ): Promise<HTMLCanvasElement> {
   let w = sourceImg.naturalWidth || sourceImg.width;
   let h = sourceImg.naturalHeight || sourceImg.height;
@@ -209,12 +223,14 @@ export async function removeBackgroundToCanvas(
     return canvas;
   }
 
-  // Prioritas 1: model ISNet (presisi tinggi sampai rambut & tepi baju)
-  try {
-    const precise = await removeBackgroundPrecise(canvas);
-    if (precise) return precise;
-  } catch {
-    // lanjut ke MediaPipe jika model presisi gagal dimuat (mis. offline)
+  // Prioritas 1 (khusus saat upload di /admin): model ISNet presisi tinggi
+  if (usePreciseModel) {
+    try {
+      const precise = await removeBackgroundPrecise(canvas);
+      if (precise) return precise;
+    } catch {
+      // lanjut ke MediaPipe jika model presisi gagal dimuat (mis. offline)
+    }
   }
 
   try {
@@ -414,12 +430,64 @@ export interface FaceAlignment {
   shoulderWidth: number;
 }
 
+export function detectSilhouetteAlignmentSync(cutoutCanvas: HTMLCanvasElement): FaceAlignment {
+  const w = cutoutCanvas.width;
+  const h = cutoutCanvas.height;
+  const ctx = cutoutCanvas.getContext('2d')!;
+  const data = ctx.getImageData(0, 0, w, h).data;
+  let topY = h;
+  let minX = w;
+  let maxX = 0;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (data[(y * w + x) * 4 + 3] > 80) {
+        if (y < topY) topY = y;
+        break;
+      }
+    }
+    if (topY < h) break;
+  }
+
+  if (topY === h) topY = Math.round(h * 0.08);
+  const sampleHeadY = Math.min(h - 1, topY + Math.round(h * 0.14));
+  for (let x = 0; x < w; x++) {
+    if (data[(sampleHeadY * w + x) * 4 + 3] > 80) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+    }
+  }
+
+  const estHeadW = maxX > minX ? maxX - minX : w * 0.34;
+  const eyeCenterX = maxX > minX ? (minX + maxX) * 0.5 : w * 0.5;
+  const maskWidth = (estHeadW * 1.05) / 0.72;
+  const maskHeight = maskWidth * 1.25;
+  const eyeCenterY = topY + maskHeight * 0.44;
+
+  return {
+    eyeCenterX,
+    eyeCenterY,
+    angleRad: 0,
+    maskWidth,
+    maskHeight,
+    neckY: eyeCenterY + maskHeight * 0.44,
+    shoulderWidth: estHeadW * 2.5,
+  };
+}
+
 /**
  * Detects exact face & eye landmarks on a cutout canvas (with silhouette head-top fallback)
  */
-export async function detectFaceAlignment(cutoutCanvas: HTMLCanvasElement): Promise<FaceAlignment> {
+export async function detectFaceAlignment(
+  cutoutCanvas: HTMLCanvasElement,
+  useWasmDetector = true
+): Promise<FaceAlignment> {
   const w = cutoutCanvas.width;
   const h = cutoutCanvas.height;
+
+  if (!useWasmDetector) {
+    return detectSilhouetteAlignmentSync(cutoutCanvas);
+  }
 
   try {
     const detector = await getFaceDetector();
@@ -491,47 +559,7 @@ export async function detectFaceAlignment(cutoutCanvas: HTMLCanvasElement): Prom
     // Fallback to silhouette scan below
   }
 
-  // Silhouette scan fallback (works even for illustrations / avatars!)
-  const ctx = cutoutCanvas.getContext('2d')!;
-  const data = ctx.getImageData(0, 0, w, h).data;
-  let topY = h;
-  let minX = w;
-  let maxX = 0;
-
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (data[(y * w + x) * 4 + 3] > 80) {
-        if (y < topY) topY = y;
-        break;
-      }
-    }
-    if (topY < h) break;
-  }
-
-  if (topY === h) topY = Math.round(h * 0.08);
-  const sampleHeadY = Math.min(h - 1, topY + Math.round(h * 0.14));
-  for (let x = 0; x < w; x++) {
-    if (data[(sampleHeadY * w + x) * 4 + 3] > 80) {
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-    }
-  }
-
-  const estHeadW = maxX > minX ? maxX - minX : w * 0.34;
-  const eyeCenterX = maxX > minX ? (minX + maxX) * 0.5 : w * 0.5;
-  const maskWidth = (estHeadW * 1.05) / 0.72;
-  const maskHeight = maskWidth * 1.25;
-  const eyeCenterY = topY + maskHeight * 0.44;
-
-  return {
-    eyeCenterX,
-    eyeCenterY,
-    angleRad: 0,
-    maskWidth,
-    maskHeight,
-    neckY: eyeCenterY + maskHeight * 0.44,
-    shoulderWidth: estHeadW * 2.5,
-  };
+  return detectSilhouetteAlignmentSync(cutoutCanvas);
 }
 
 /**
@@ -539,11 +567,12 @@ export async function detectFaceAlignment(cutoutCanvas: HTMLCanvasElement): Prom
  * strictly matched to the person's cutout dimensions!
  */
 export async function buildSpiderRevealCanvas(
-  cutoutCanvas: HTMLCanvasElement
+  cutoutCanvas: HTMLCanvasElement,
+  useWasmDetector = true
 ): Promise<HTMLCanvasElement> {
   const w = cutoutCanvas.width;
   const h = cutoutCanvas.height;
-  const align = await detectFaceAlignment(cutoutCanvas);
+  const align = await detectFaceAlignment(cutoutCanvas, useWasmDetector);
   const maskAsset = getSpiderMaskCanvas();
 
   const out = document.createElement('canvas');

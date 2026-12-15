@@ -372,7 +372,11 @@ const PhysicsLanyardScene: React.FC<{
   onGrabChange: (grabbing: boolean) => void;
 }> = ({ lanyard, onGrabChange }) => {
   const { viewport, camera } = useThree();
-  const anchor = useMemo(() => new THREE.Vector3(0.15, 3.35, 0), []);
+  const isMobileViewport = viewport.width < 3.9;
+  const anchor = useMemo(
+    () => new THREE.Vector3(isMobileViewport ? 0 : 0.15, 3.35, 0),
+    [isMobileViewport]
+  );
 
   const nodesRef = useRef<RopeNode[]>([]);
   if (nodesRef.current.length === 0) {
@@ -389,6 +393,7 @@ const PhysicsLanyardScene: React.FC<{
 
   const cardGroupRef = useRef<THREE.Group | null>(null);
   const draggingRef = useRef(false);
+  const pointerDownPosRef = useRef({ x: 0, y: 0, type: 'mouse', moved: false });
   const dragTargetRef = useRef(new THREE.Vector3());
   const dragOffsetRef = useRef(new THREE.Vector3());
   const pointerDownTimeRef = useRef(0);
@@ -417,7 +422,7 @@ const PhysicsLanyardScene: React.FC<{
         drawBadgeFrontCanvas(canvas, lanyard, img);
         tex.needsUpdate = true;
         try {
-          const cutout = await removeBackgroundToCanvas(img, 580);
+          const cutout = await removeBackgroundToCanvas(img, 520, false);
           drawBadgeFrontCanvas(canvas, lanyard, cutout);
           tex.needsUpdate = true;
         } catch {
@@ -459,11 +464,42 @@ const PhysicsLanyardScene: React.FC<{
   }, []);
 
   useEffect(() => {
+    const endGrab = (allowTapFlip: boolean) => {
+      if (draggingRef.current) {
+        draggingRef.current = false;
+        onGrabChange(false);
+        document.body.style.cursor = '';
+        const heldMs = performance.now() - pointerDownTimeRef.current;
+        if (allowTapFlip && !pointerDownPosRef.current.moved && heldMs < 250) {
+          flipAngleTargetRef.current += Math.PI;
+          spinVelocityRef.current += 0.14;
+        }
+      }
+    };
+
     const handleWindowPointerMove = (e: PointerEvent) => {
       if (!draggingRef.current) return;
+
+      const dx = e.clientX - pointerDownPosRef.current.x;
+      const dy = e.clientY - pointerDownPosRef.current.y;
+      if (Math.hypot(dx, dy) > 10) {
+        pointerDownPosRef.current.moved = true;
+      }
+
+      // On touch screens, if the user swipes vertically, release grab immediately so page scrolls natively
+      if (
+        pointerDownPosRef.current.type === 'touch' &&
+        Math.abs(dy) > Math.abs(dx) * 1.15 &&
+        Math.abs(dy) > 10
+      ) {
+        endGrab(false);
+        return;
+      }
+
       const canvasEl = document.querySelector('.lanyard-canvas-wrap canvas');
       if (!canvasEl) return;
       const rect = canvasEl.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
       const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
@@ -483,23 +519,18 @@ const PhysicsLanyardScene: React.FC<{
       dragTargetRef.current.z = 0.25;
     };
 
-    const handleWindowPointerUp = () => {
-      if (draggingRef.current) {
-        draggingRef.current = false;
-        onGrabChange(false);
-        const heldMs = performance.now() - pointerDownTimeRef.current;
-        if (heldMs < 210) {
-          flipAngleTargetRef.current += Math.PI;
-          spinVelocityRef.current += 0.14;
-        }
-      }
-    };
+    const handleWindowPointerUp = () => endGrab(true);
+    const handleWindowPointerCancel = () => endGrab(false);
 
-    window.addEventListener('pointermove', handleWindowPointerMove);
+    window.addEventListener('pointermove', handleWindowPointerMove, { passive: true });
     window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('pointercancel', handleWindowPointerCancel);
+    window.addEventListener('blur', handleWindowPointerCancel);
     return () => {
       window.removeEventListener('pointermove', handleWindowPointerMove);
       window.removeEventListener('pointerup', handleWindowPointerUp);
+      window.removeEventListener('pointercancel', handleWindowPointerCancel);
+      window.removeEventListener('blur', handleWindowPointerCancel);
     };
   }, [camera, onGrabChange, viewport.width]);
 
@@ -619,6 +650,12 @@ const PhysicsLanyardScene: React.FC<{
   const handleCardPointerDown = (e: ThreeEvent<PointerEvent>) => {
     e.stopPropagation();
     pointerDownTimeRef.current = performance.now();
+    pointerDownPosRef.current = {
+      x: e.nativeEvent.clientX,
+      y: e.nativeEvent.clientY,
+      type: e.nativeEvent.pointerType || 'mouse',
+      moved: false,
+    };
     draggingRef.current = true;
     onGrabChange(true);
 
@@ -710,13 +747,23 @@ const PhysicsLanyardScene: React.FC<{
 export const Lanyard3D: React.FC = () => {
   const { config } = usePortfolio();
   const [grabbing, setGrabbing] = useState(false);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   return (
     <div className={`lanyard-canvas-wrap ${grabbing ? 'is-grabbing' : ''}`}>
       <Canvas
-        camera={{ position: [0, 0.15, 5.4], fov: 42 }}
-        dpr={[1, 2]}
-        gl={{ alpha: true, antialias: true }}
+        camera={{ position: [0, 0.15, isMobile ? 5.85 : 5.4], fov: 42 }}
+        dpr={isMobile ? [1, 1.5] : [1, 2]}
+        gl={{ alpha: true, antialias: !isMobile, powerPreference: 'high-performance' }}
+        style={{ touchAction: 'pan-y' }}
       >
         <ambientLight intensity={1.15} />
         <directionalLight position={[3.5, 5, 5]} intensity={1.7} color="#ffffff" />
@@ -724,7 +771,9 @@ export const Lanyard3D: React.FC = () => {
         <pointLight position={[0, -2, 3]} intensity={0.6} color="#3B82F6" />
         <PhysicsLanyardScene lanyard={config.lanyard} onGrabChange={setGrabbing} />
       </Canvas>
-      <div className="lanyard-hint">Drag to pull • Tap card to flip</div>
+      <div className="lanyard-hint">
+        {isMobile ? 'Geser kiri/kanan kartu • Ketuk untuk balik' : 'Drag to pull • Tap card to flip'}
+      </div>
     </div>
   );
 };

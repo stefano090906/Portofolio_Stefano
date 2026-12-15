@@ -32,10 +32,11 @@ export const StarfieldBackground: React.FC = () => {
 
     let animId = 0;
     let width = (canvas.width = window.innerWidth);
-    let height = (canvas.height = window.innerHeight);
+    let height = (canvas.height = Math.max(window.innerHeight, window.screen?.availHeight || 0));
 
     const createStars = (): Star[] => {
-      const count = Math.min(180, Math.floor((width * height) / 9500));
+      const maxStars = width <= 768 ? 85 : 170;
+      const count = Math.min(maxStars, Math.floor((width * height) / 10500));
       return Array.from({ length: count }, () => ({
         x: Math.random() * width,
         y: Math.random() * height,
@@ -69,8 +70,14 @@ export const StarfieldBackground: React.FC = () => {
     };
 
     const handleResize = () => {
-      width = canvas.width = window.innerWidth;
-      height = canvas.height = window.innerHeight;
+      const nextW = window.innerWidth;
+      const nextH = window.innerHeight;
+      // Ignore mobile address-bar height-only changes so stars never flicker or teleport on scroll
+      if (Math.abs(nextW - width) < 15 && nextH <= height) {
+        return;
+      }
+      width = canvas.width = nextW;
+      height = canvas.height = Math.max(nextH, height);
       stars = createStars();
     };
 
